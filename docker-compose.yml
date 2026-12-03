@@ -131,6 +131,9 @@ services:
     container_name: hydraulic-worker
     command: ["uv", "run", "python", "-m", "src.worker.main"]
     environment:
+      LLM_BASE_URL: "${LLM_BASE_URL}"
+      LLM_API_KEY: "${LLM_API_KEY}"
+      LLM_MODEL: "${LLM_MODEL}"
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://hydraulic-otel-collector:4317"
       OTEL_SERVICE_NAME: "hydraulic-worker"
       DATABASE__URL: "postgresql://postgres:postgres@postgres:5432/hydraulic_mlops"

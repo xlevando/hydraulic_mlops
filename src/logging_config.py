@@ -43,7 +43,7 @@ def setup_logging(level: str = "INFO") -> None:
             structlog.processors.TimeStamper(fmt="iso", utc=True),  # timestamp: "2026-11-12T..."
             structlog.processors.StackInfoRenderer(),
             structlog.processors.format_exc_info,  # Красиво выводит исключения
-            structlog.processors.JSONRenderer(),  # Вывод в JSON
+            structlog.processors.JSONRenderer(ensure_ascii=False),  # Вывод в JSON
         ],
         wrapper_class=structlog.make_filtering_bound_logger(log_level),
         context_class=dict,
