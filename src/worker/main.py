@@ -19,6 +19,7 @@ from prometheus_client import Counter, Gauge, Histogram, start_http_server
 from src.broker import DLQ_QUEUE, DLX, TASKS_QUEUE, WORKER_CONCURRENCY, broker
 from src.db import close_db_pool, create_db_pool
 from src.logging_config import setup_logging
+from src.services.agent import analyze_predictions
 from src.services.model_registry import load_champion_models
 from src.tracing import setup_tracing
 
@@ -52,13 +53,14 @@ _CREATE_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS task_results (
     task_id VARCHAR(32) PRIMARY KEY,
     predictions JSONB NOT NULL,
+    diagnosis TEXT,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 """
 
 _SAVE_RESULT_SQL = """
-INSERT INTO task_results (task_id, predictions)
-VALUES ($1, $2)
+INSERT INTO task_results (task_id, predictions, diagnosis)
+VALUES ($1, $2, $3)
 ON CONFLICT (task_id) DO NOTHING
 """
 
@@ -83,15 +85,15 @@ def _run_inference(features: dict[str, float]) -> dict[str, int]:
     return {target: int(model.predict(X)[0]) for target, model in _MODELS.items()}
 
 
-async def _save_result(task_id: str, predictions: dict[str, int]) -> None:
-    """Сохранить результат в БД (идемпотентно)."""
+async def _save_result(task_id: str, predictions: dict[str, int], diagnosis: str) -> None:
+    """Сохранить результат и диагноз в БД (идемпотентно)."""
     if _DB_POOL is None:
         log.warning("DB pool not initialized, skipping save")
         return
     try:
         async with _DB_POOL.acquire() as conn:
-            await conn.execute(_SAVE_RESULT_SQL, task_id, json.dumps(predictions))
-        log.info("Result saved to DB")  # task_id подтянется сам
+            await conn.execute(_SAVE_RESULT_SQL, task_id, json.dumps(predictions), diagnosis)
+        log.info("Result saved to DB")
     except Exception as e:
         # Логируем ошибку со стектрейсом (exc_info=True)
         log.error("Failed to save result to DB", error=str(e), exc_info=True)
@@ -129,8 +131,14 @@ async def process_task(payload: dict) -> None:
 
             log.info("Task inference done", predictions=predictions)
 
+            # вызыыаем агента
+            with tracer.start_as_current_span("agent_analysis"):
+                diagnosis = await analyze_predictions(predictions)
+            log.info("Agent diagnosis done", diagnosis=diagnosis)
+
+            # Сохраняем результат и диагностику в БД
             with tracer.start_as_current_span("save_to_db"):
-                await _save_result(task_id, predictions)
+                await _save_result(task_id, predictions, diagnosis)
 
             TASKS_PROCESSED.labels(status="ok").inc()
 
